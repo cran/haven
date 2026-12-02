@@ -21,20 +21,39 @@
 #' For Stata 14 and later, you should not need to manually specify `encoding`
 #' value unless the value was incorrectly recorded in the source file.
 #'
-#' @inheritParams readr::datasource
+#' @section Stata versions:
+#' The `version` argument controls which Stata file format is used, which
+#' determines compatibility with different versions and flavours of Stata.
+#' The following table shows the supported versions:
+#'
+#' \tabular{llll}{
+#'   \strong{version} \tab \strong{File format} \tab \strong{Stata version} \tab \strong{Compatible flavours} \cr
+#'   8-9   \tab 113 \tab Stata 8-9   \tab BE, SE, MP \cr
+#'   10-11 \tab 114 \tab Stata 10-11 \tab BE, SE, MP \cr
+#'   12    \tab 115 \tab Stata 12    \tab BE, SE, MP \cr
+#'   13    \tab 117 \tab Stata 13    \tab BE, SE, MP \cr
+#'   14    \tab 118 \tab Stata 14+   \tab BE, SE, MP \cr
+#'   15    \tab 119 \tab Stata 15+   \tab MP only
+#' }
+#'
+#' In most cases you should use the default `version = 14`:
+#' \itemize{
+#'   \item Versions 8-14 create files readable by all flavours of Stata
+#'     (Stata/BE, Stata/SE, and Stata/MP).
+#'   \item Version 15 creates format 119 files, designed for datasets exceeding
+#'     32,767 variables. These files can only be opened by Stata/MP, even if
+#'     your dataset has fewer variables. Stata/BE and Stata/SE will refuse to
+#'     open these files with an error like "dataset too large".
+#' }
+#'
+#' Only use `version = 15` if you need to write a dataset with more than 32,767
+#' variables and your recipients have access to Stata/MP.
+#'
 #' @inheritParams read_spss
 #' @param encoding The character encoding used for the file. Generally,
 #'   only needed for Stata 13 files and earlier. See Encoding section
 #'   for details.
-#' @return A tibble, data frame variant with nice defaults.
-#'
-#'   Variable labels are stored in the "label" attribute of each variable.
-#'   It is not printed on the console, but the RStudio viewer will show it.
-#'
-#'   If a dataset label is defined in Stata, it will stored in the "label"
-#'   attribute of the tibble.
-#'
-#'   `write_dta()` returns the input `data` invisibly.
+#' @inherit labelled-output return
 #' @export
 #' @examples
 #' path <- system.file("examples", "iris.dta", package = "haven")
@@ -44,20 +63,36 @@
 #' write_dta(mtcars, tmp)
 #' read_dta(tmp)
 #' read_stata(tmp)
-read_dta <- function(file, encoding = NULL, col_select = NULL, skip = 0, n_max = Inf, .name_repair = "unique") {
-  if (is.null(encoding)) {
-    encoding <- ""
-  }
+read_dta <- function(
+  file,
+  encoding = NULL,
+  col_select = NULL,
+  skip = 0,
+  n_max = Inf,
+  progress = NULL,
+  .name_repair = "unique"
+) {
+  check_string(encoding, allow_null = TRUE)
+  check_number_whole(skip, min = 0)
+  n_max <- check_n_max(n_max)
+  progress <- local_progress_bar(progress)
 
-  cols_skip <- skip_cols(read_dta, {{ col_select }}, file, encoding)
-  n_max <- validate_n_max(n_max)
+  encoding <- encoding %||% ""
 
-  spec <- readr::datasource(file)
-  switch(class(spec)[1],
-    source_file = df_parse_dta_file(spec, encoding, cols_skip, n_max, skip, name_repair = .name_repair),
-    source_raw = df_parse_dta_raw(spec, encoding, cols_skip, n_max, skip, name_repair = .name_repair),
-    cli_abort("This kind of input is not handled.")
+  spec <- datasource(file)
+  header <- read(spec, df_parse_options("dta", encoding))
+  cols <- select_cols(names(header), {{ col_select }}, .name_repair)
+
+  options <- df_parse_options(
+    "dta",
+    encoding = encoding,
+    cols_skip = cols$skip,
+    n_max = n_max,
+    rows_skip = skip,
+    progress = progress
   )
+  data <- read(spec, options)
+  output_cols(data, cols)
 }
 
 #' @export
@@ -66,7 +101,13 @@ read_stata <- read_dta
 
 #' @export
 #' @rdname read_dta
-#' @param version File version to use. Supports versions 8-15.
+#' @param data Data frame to write. File and variable metadata stored with
+#'   [meta()] is used where possible; see [meta_df_stata()] and
+#'   [meta_var_stata()] for the fields that affect the output.
+#' @param version File version to use. Supports versions 8-15. Defaults to
+#'   the version recorded in the metadata of `data` (if it was read with
+#'   [read_dta()]), otherwise 14. See the "Stata versions" section below for
+#'   details on compatibility.
 #' @param label Dataset label to use, or `NULL`. Defaults to the value stored in
 #'   the "label" attribute of `data`. Must be <= 80 characters.
 #' @param strl_threshold Any character vectors with a maximum length greater
@@ -87,12 +128,27 @@ read_stata <- read_dta
 #'   * If `FALSE`, date-time values are written as the corresponding UTC value,
 #'   e.g. `"2010-01-01 09:00:00 NZDT"` will be written as
 #'   `"2009-12-31 20:00:00"`.
-write_dta <- function(data, path, version = 14, label = attr(data, "label"), strl_threshold = 2045, adjust_tz = TRUE) {
-  data_out <- validate_dta(data, version = version)
-  validate_dta_label(label)
+write_dta <- function(
+  data,
+  path,
+  version = NULL,
+  label = attr(data, "label"),
+  strl_threshold = 2045,
+  adjust_tz = TRUE
+) {
+  check_data_frame(data)
+  check_string(path)
+  version <- version %||% meta_df_field(data, "stata", "version") %||% 14
+  check_number_whole(version)
+  check_dta_label(label)
+  check_number_whole(strl_threshold, min = 0, max = 2045)
+  check_bool(adjust_tz)
+  check_dta(data, version)
 
   if (isTRUE(adjust_tz)) {
-    data_out <- adjust_tz(data_out)
+    data_out <- adjust_tz(data)
+  } else {
+    data_out <- data
   }
 
   write_dta_(
@@ -100,14 +156,15 @@ write_dta <- function(data, path, version = 14, label = attr(data, "label"), str
     normalizePath(path, mustWork = FALSE),
     version = stata_file_format(version),
     label = label,
-    strl_threshold = validate_strl_threshold(strl_threshold)
+    strl_threshold = strl_threshold,
+    meta = writer_meta(data_out, "stata")
   )
 
   invisible(data)
 }
 
 stata_file_format <- function(version, call = caller_env()) {
-  stopifnot(is.numeric(version), length(version) == 1)
+  check_number_whole(version, call = call)
   version <- as.integer(version)
 
   if (version == 15L) {
@@ -123,25 +180,16 @@ stata_file_format <- function(version, call = caller_env()) {
   } else if (version %in% c(8L, 9L)) {
     113
   } else {
-    cli_abort("Stata version {.val {version}} is not currently supported.", call = call)
+    cli_abort(
+      "Stata version {.val {version}} is not currently supported.",
+      call = call
+    )
   }
 }
 
-validate_strl_threshold <- function(strl_threshold, call = caller_env()) {
-  stopifnot(is.numeric(strl_threshold), length(strl_threshold) == 1)
-
-  if (strl_threshold < 0 || strl_threshold > 2045) {
-    2045
-  } else {
-    strl_threshold
-  }
-}
-
-validate_dta <- function(data, version, call = caller_env()) {
-  stopifnot(is.data.frame(data))
-
+check_dta <- function(data, version, call = caller_env()) {
   # Check variable names
-  bad_name <- !grepl("^[A-Za-z_]{1}[A-Za-z0-9_]+$", names(data))
+  bad_name <- !grepl("^[A-Za-z_][A-Za-z0-9_]*$", names(data))
   bad_length <- nchar(names(data)) > 32
   bad_vars <- if (version >= 14) bad_length else bad_length | bad_name
   if (any(bad_vars)) {
@@ -159,25 +207,27 @@ validate_dta <- function(data, version, call = caller_env()) {
   if (any(bad_labels)) {
     cli_abort(
       c(
-        "Stata only supports labelling with integer variables.",
+        "Stata only supports labelling integers between -2,147,483,647 and 2,147,483,620.",
         x = "Problems: {.var {var_names(data, bad_labels)}}"
       ),
       call = call
     )
   }
-  invisible(data)
 }
 
-validate_dta_label <- function(label, call = caller_env()) {
+check_dta_label <- function(
+  label,
+  arg = caller_arg(label),
+  call = caller_env()
+) {
   if (!is.null(label)) {
-    stopifnot(is.character(label), length(label) == 1)
+    check_string(label, arg = arg, call = call)
 
     if (nchar(label) > 80) {
       cli_abort("{.arg label} must be 80 characters or fewer.", call = call)
     }
   }
 }
-
 
 
 # helpers -----------------------------------------------------------------
@@ -195,20 +245,16 @@ has_non_integer_labels <- function(x) {
     return(FALSE)
   }
 
-  !is_integerish(attr(x, "labels"))
+  !is_stata_long(attr(x, "labels"))
 }
-# Adapted from rlang
-is_integerish <- function(x) {
+
+# Stata stores value label values as 4-byte integers, with values above
+# 2,147,483,620 reserved for missing values
+is_stata_long <- function(x) {
   if (!typeof(x) %in% c("double", "integer")) {
     return(FALSE)
   }
 
-  missing_elts <- is.na(x)
-  finite_elts <- is.finite(x) | missing_elts
-  if (!all(finite_elts)) {
-    return(FALSE)
-  }
-
-  x_finite <- x[finite_elts & !missing_elts]
-  all(x_finite == as.integer(x_finite))
+  x <- x[!is.na(x)]
+  all(x == trunc(x) & x >= -2147483647 & x <= 2147483620)
 }

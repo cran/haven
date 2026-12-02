@@ -1,51 +1,47 @@
-
-roundtrip_sav <- function(x, ...) {
+# Writes and reads back, keeping metadata
+roundtrip_file <- function(x, type, ...) {
   tmp <- tempfile()
   on.exit(unlink(tmp))
 
-  write_sav(x, tmp, ...)
-  zap_formats(read_sav(tmp))
+  switch(
+    type,
+    sav = {
+      write_sav(x, tmp, ...)
+      read_sav(tmp)
+    },
+    dta = {
+      write_dta(x, tmp, ...)
+      read_dta(tmp)
+    },
+    sas = {
+      write_sas(x, tmp, ...)
+      read_sas(tmp)
+    },
+    xpt = {
+      write_xpt(x, tmp, ...)
+      read_xpt(tmp)
+    },
+    stop("Unsupported type")
+  )
 }
 
-roundtrip_dta <- function(x, ...) {
-  tmp <- tempfile()
-  on.exit(unlink(tmp))
+# Bytes used to store each value of x in a dta file
+dta_width <- function(x) {
+  path1 <- tempfile()
+  path2 <- tempfile()
+  on.exit(unlink(c(path1, path2)))
 
-  write_dta(x, tmp, ...)
-  zap_formats(read_dta(tmp))
+  write_dta(data.frame(x = x), path1)
+  write_dta(data.frame(x = rep(x, 2)), path2)
+  (file.size(path2) - file.size(path1)) / length(x)
 }
 
-roundtrip_sas <- function(x, ...) {
-  tmp <- tempfile()
-  on.exit(unlink(tmp))
-
-  write_sas(x, tmp, ...)
-  zap_formats(read_sas(tmp))
-}
-
-roundtrip_xpt <- function(x, ...) {
-  tmp <- tempfile()
-  on.exit(unlink(tmp))
-
-  write_xpt(x, tmp, ...)
-  zap_formats(read_xpt(tmp))
-}
-
+roundtrip_sav <- function(x, ...) zap_meta(roundtrip_file(x, "sav", ...))
+roundtrip_dta <- function(x, ...) zap_meta(roundtrip_file(x, "dta", ...))
+roundtrip_sas <- function(x, ...) zap_meta(roundtrip_file(x, "sas", ...))
+roundtrip_xpt <- function(x, ...) zap_meta(roundtrip_file(x, "xpt", ...))
 
 roundtrip_var <- function(x, type = "sav", ...) {
   df <- tibble::tibble(x = x)
-
-  # Forces xpt files to be correct length even when ending with
-  # empty character strings
-  if (type == "xpt") {
-    df$y <- seq_along(x)
-  }
-
-  switch(type,
-    sav = roundtrip_sav(df, ...)$x,
-    dta = roundtrip_dta(df, ...)$x,
-    sas = roundtrip_sas(df, ...)$x,
-    xpt = roundtrip_xpt(df, ...)$x,
-    stop("Unsupported type")
-  )
+  zap_meta(roundtrip_file(df, type, ...))$x
 }

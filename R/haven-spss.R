@@ -9,19 +9,31 @@
 #' and factors. See [labelled_spss()] for how labelled variables in
 #' SPSS are handled in R.
 #'
-#' @inheritParams read_sas
-#' @inheritParams readr::datasource
+#' @inheritParams tibble::as_tibble
+#' @param file Either a path to a file, a URL, a connection, or a raw vector.
+#'   Remote files are downloaded before reading.
 #' @param path Path to a file where the data will be written.
 #' @param data Data frame to write.
 #' @param encoding The character encoding used for the file. The default,
 #'   `NULL`, use the encoding specified in the file, but sometimes this
 #'   value is incorrect and it is useful to be able to override it.
-#' @return A tibble, data frame variant with nice defaults.
+#' @param col_select Columns to include in the results. You can use the same
+#'   mini-language as `dplyr::select()` to refer to the columns by name. Use
+#'   `c()` to use more than one selection expression. Although this
+#'   usage is less common, `col_select` also accepts a numeric column index. See
+#'   [`?tidyselect::language`][tidyselect::language] for full details on the
+#'   selection language.
 #'
-#'   Variable labels are stored in the "label" attribute of each variable.
-#'   It is not printed on the console, but the RStudio viewer will show it.
+#'   Predicates using [`where()`][tidyselect::where] are not supported.
+#' @param skip Number of lines to skip before reading data.
+#' @param n_max Maximum number of lines to read.
 #'
-#'   `write_sav()` returns the input `data` invisibly.
+#'   Set to 0 to return just metadata, i.e. data frame containing correctly
+#'   typed (but empty) columns along with all data frame and variable metadata.
+#' @param progress Display a progress bar? The default, `NULL`, only displays
+#'   it in an interactive session. The automatic progress bar can be disabled
+#'   with `options(haven.show_progress = FALSE)`.
+#' @inherit labelled-output return
 #' @name read_spss
 #' @examples
 #' path <- system.file("examples", "iris.sav", package = "haven")
@@ -34,38 +46,79 @@ NULL
 
 #' @export
 #' @rdname read_spss
-read_sav <- function(file, encoding = NULL, user_na = FALSE, col_select = NULL, skip = 0, n_max = Inf, .name_repair = "unique") {
-  if (is.null(encoding)) {
-    encoding <- ""
-  }
+read_sav <- function(
+  file,
+  encoding = NULL,
+  user_na = FALSE,
+  col_select = NULL,
+  skip = 0,
+  n_max = Inf,
+  progress = NULL,
+  .name_repair = "unique"
+) {
+  check_string(encoding, allow_null = TRUE)
+  check_bool(user_na)
+  check_number_whole(skip, min = 0)
+  n_max <- check_n_max(n_max)
+  progress <- local_progress_bar(progress)
 
-  cols_skip <- skip_cols(read_sav, {{ col_select }}, file, encoding)
-  n_max <- validate_n_max(n_max)
+  encoding <- encoding %||% ""
 
-  spec <- readr::datasource(file)
-  switch(class(spec)[1],
-    source_file = df_parse_sav_file(spec, encoding, user_na, cols_skip, n_max, skip, name_repair = .name_repair),
-    source_raw = df_parse_sav_raw(spec, encoding, user_na, cols_skip, n_max, skip, name_repair = .name_repair),
-    cli_abort("This kind of input is not handled.")
+  spec <- datasource(file)
+  header <- read(spec, df_parse_options("sav", encoding = encoding))
+  cols <- select_cols(names(header), {{ col_select }}, .name_repair)
+
+  options <- df_parse_options(
+    "sav",
+    encoding = encoding,
+    user_na = user_na,
+    cols_skip = cols$skip,
+    n_max = n_max,
+    rows_skip = skip,
+    progress = progress
   )
+  data <- read(spec, options)
+  output_cols(data, cols)
 }
 
 #' @export
 #' @rdname read_spss
-read_por <- function(file, user_na = FALSE, col_select = NULL, skip = 0, n_max = Inf, .name_repair = "unique") {
-  cols_skip <- skip_cols(read_por, {{ col_select }}, file)
-  n_max <- validate_n_max(n_max)
+read_por <- function(
+  file,
+  user_na = FALSE,
+  col_select = NULL,
+  skip = 0,
+  n_max = Inf,
+  progress = NULL,
+  .name_repair = "unique"
+) {
+  check_bool(user_na)
+  check_number_whole(skip, min = 0)
+  n_max <- check_n_max(n_max)
+  progress <- local_progress_bar(progress)
 
-  spec <- readr::datasource(file)
-  switch(class(spec)[1],
-    source_file = df_parse_por_file(spec, encoding = "", user_na = user_na, cols_skip, n_max, skip, name_repair = .name_repair),
-    source_raw = df_parse_por_raw(spec, encoding = "", user_na = user_na, cols_skip, n_max, skip, name_repair = .name_repair),
-    cli_abort("This kind of input is not handled.")
+  spec <- datasource(file)
+  header <- read(spec, df_parse_options("por"))
+  cols <- select_cols(names(header), {{ col_select }}, .name_repair)
+
+  options <- df_parse_options(
+    "por",
+    user_na = user_na,
+    cols_skip = cols$skip,
+    n_max = n_max,
+    rows_skip = skip,
+    progress = progress
   )
+  data <- read(spec, options)
+
+  output_cols(data, cols)
 }
 
 #' @export
 #' @rdname read_spss
+#' @param data Data frame to write. File and variable metadata stored with
+#'   [meta()] is used where possible; see [meta_df_spss()] and
+#'   [meta_var_spss()] for the fields that affect the output.
 #' @param compress Compression type to use:
 #'
 #'   * "byte": the default, uses byte compression.
@@ -88,7 +141,18 @@ read_por <- function(file, user_na = FALSE, col_select = NULL, skip = 0, n_max =
 #'   * If `FALSE`, date-time values are written as the corresponding UTC value,
 #'   e.g. `"2010-01-01 09:00:00 NZDT"` will be written as
 #'   `"2009-12-31 20:00:00"`.
-write_sav <- function(data, path, compress = c("byte", "none", "zsav"), adjust_tz = TRUE) {
+#' @param label Dataset label to use, or `NULL`. Defaults to the value stored in
+#'   the "label" attribute of `data`. Must be <= 64 bytes.
+write_sav <- function(
+  data,
+  path,
+  compress = c("byte", "none", "zsav"),
+  adjust_tz = TRUE,
+  label = attr(data, "label")
+) {
+  check_sav(data)
+  check_string(path)
+  check_sav_label(label)
   if (isTRUE(compress)) {
     compress <- "zsav"
   } else if (isFALSE(compress)) {
@@ -96,14 +160,21 @@ write_sav <- function(data, path, compress = c("byte", "none", "zsav"), adjust_t
   } else {
     compress <- arg_match(compress)
   }
-
-  data_out <- validate_sav(data)
+  check_bool(adjust_tz)
 
   if (isTRUE(adjust_tz)) {
-    data_out <- adjust_tz(data_out)
+    data_out <- adjust_tz(data)
+  } else {
+    data_out <- data
   }
 
-  write_sav_(data_out, normalizePath(path, mustWork = FALSE), compress = compress)
+  write_sav_(
+    data_out,
+    normalizePath(path, mustWork = FALSE),
+    compress = compress,
+    label = label,
+    meta = writer_meta(data_out, "spss")
+  )
   invisible(data)
 }
 
@@ -112,19 +183,68 @@ write_sav <- function(data, path, compress = c("byte", "none", "zsav"), adjust_t
 #' @param user_na If `TRUE` variables with user defined missing will
 #'   be read into [labelled_spss()] objects. If `FALSE`, the
 #'   default, user-defined missings will be converted to `NA`.
-read_spss <- function(file, user_na = FALSE, col_select = NULL, skip = 0, n_max = Inf, .name_repair = "unique") {
+read_spss <- function(
+  file,
+  user_na = FALSE,
+  col_select = NULL,
+  skip = 0,
+  n_max = Inf,
+  progress = NULL,
+  .name_repair = "unique"
+) {
+  check_bool(user_na)
+  check_number_whole(skip, min = 0)
+  n_max <- check_n_max(n_max)
+  check_bool(progress, allow_null = TRUE)
+
   ext <- tolower(tools::file_ext(file))
 
-  switch(ext,
-    sav = read_sav(file, user_na = user_na, col_select = {{ col_select }}, n_max = n_max, skip = skip, .name_repair = .name_repair),
-    zsav = read_sav(file, user_na = user_na, col_select = {{ col_select }}, n_max = n_max, skip = skip, .name_repair = .name_repair),
-    por = read_por(file, user_na = user_na, col_select = {{ col_select }}, n_max = n_max, skip = skip, .name_repair = .name_repair),
+  switch(
+    ext,
+    sav = read_sav(
+      file,
+      user_na = user_na,
+      col_select = {{ col_select }},
+      n_max = n_max,
+      skip = skip,
+      progress = progress,
+      .name_repair = .name_repair
+    ),
+    zsav = read_sav(
+      file,
+      user_na = user_na,
+      col_select = {{ col_select }},
+      n_max = n_max,
+      skip = skip,
+      progress = progress,
+      .name_repair = .name_repair
+    ),
+    por = read_por(
+      file,
+      user_na = user_na,
+      col_select = {{ col_select }},
+      n_max = n_max,
+      skip = skip,
+      progress = progress,
+      .name_repair = .name_repair
+    ),
     cli_abort("Unknown extension {.file .{ext}}.")
   )
 }
 
-validate_sav <- function(data, call = caller_env()) {
-  stopifnot(is.data.frame(data))
+check_sav_label <- function(
+  label,
+  arg = caller_arg(label),
+  call = caller_env()
+) {
+  check_string(label, allow_null = TRUE, arg = arg, call = call)
+  if (!is.null(label) && nchar(label, type = "bytes") > 64) {
+    cli_abort("{.arg {arg}} must be 64 bytes or fewer.", call = call)
+  }
+}
+
+check_sav <- function(data, call = caller_env()) {
+  check_data_frame(data, call = call)
 
   # Check variable names
   # https://www.ibm.com/docs/en/spss-statistics/28.0.0?topic=variables-variable-names
@@ -137,11 +257,27 @@ validate_sav <- function(data, call = caller_env()) {
   #
   # For simplicity, we allow characters with the Unicode properties
   # letters (\pL), numbers (\pN) and currency symbols (\pSc).
-  bad_name <- !grepl("^[\\pL@]([\\pL\\pN\\pSc._$#@]*[\\pL\\pN\\pSc_$#@])?$", names(data), perl = TRUE)
+  bad_name <- !grepl(
+    "^[\\pL@]([\\pL\\pN\\pSc._$#@]*[\\pL\\pN\\pSc_$#@])?$",
+    names(data),
+    perl = TRUE
+  )
   reserved_keyword <-
-    toupper(names(data)) %in% c(
-      "ALL", "AND", "BY", "EQ", "GE", "GT", "LE",
-      "LT", "NE", "NOT", "OR", "TO", "WITH"
+    toupper(names(data)) %in%
+    c(
+      "ALL",
+      "AND",
+      "BY",
+      "EQ",
+      "GE",
+      "GT",
+      "LE",
+      "LT",
+      "NE",
+      "NOT",
+      "OR",
+      "TO",
+      "WITH"
     )
   bad_length <- nchar(names(data), type = "bytes") > 64
   bad_vars <- bad_length | bad_name | reserved_keyword
@@ -182,7 +318,6 @@ validate_sav <- function(data, call = caller_env()) {
       call = call
     )
   }
-  invisible(data)
 }
 
 # Helpers -----------------------------------------------------------------

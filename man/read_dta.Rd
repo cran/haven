@@ -12,6 +12,7 @@ read_dta(
   col_select = NULL,
   skip = 0,
   n_max = Inf,
+  progress = NULL,
   .name_repair = "unique"
 )
 
@@ -21,47 +22,46 @@ read_stata(
   col_select = NULL,
   skip = 0,
   n_max = Inf,
+  progress = NULL,
   .name_repair = "unique"
 )
 
 write_dta(
   data,
   path,
-  version = 14,
+  version = NULL,
   label = attr(data, "label"),
   strl_threshold = 2045,
   adjust_tz = TRUE
 )
 }
 \arguments{
-\item{file}{Either a path to a file, a connection, or literal data
-(either a single string or a raw vector).
-
-Files ending in \code{.gz}, \code{.bz2}, \code{.xz}, or \code{.zip} will
-be automatically uncompressed. Files starting with \verb{http://},
-\verb{https://}, \verb{ftp://}, or \verb{ftps://} will be automatically
-downloaded. Remote gz files can also be automatically downloaded and
-decompressed.
-
-Literal data is most useful for examples and tests. To be recognised as
-literal data, the input must be either wrapped with \code{I()}, be a string
-containing at least one new line, or be a vector containing at least one
-string with a new line.
-
-Using a value of \code{\link[readr:clipboard]{clipboard()}} will read from the system clipboard.}
+\item{file}{Either a path to a file, a URL, a connection, or a raw vector.
+Remote files are downloaded before reading.}
 
 \item{encoding}{The character encoding used for the file. Generally,
 only needed for Stata 13 files and earlier. See Encoding section
 for details.}
 
-\item{col_select}{One or more selection expressions, like in
-\code{\link[dplyr:select]{dplyr::select()}}. Use \code{c()} or \code{list()} to use more than one expression.
-See \code{?dplyr::select} for details on available selection options. Only the
-specified columns will be read from \code{data_file}.}
+\item{col_select}{Columns to include in the results. You can use the same
+mini-language as \code{dplyr::select()} to refer to the columns by name. Use
+\code{c()} to use more than one selection expression. Although this
+usage is less common, \code{col_select} also accepts a numeric column index. See
+\code{\link[tidyselect:language]{?tidyselect::language}} for full details on the
+selection language.
+
+Predicates using \code{\link[tidyselect:where]{where()}} are not supported.}
 
 \item{skip}{Number of lines to skip before reading data.}
 
-\item{n_max}{Maximum number of lines to read.}
+\item{n_max}{Maximum number of lines to read.
+
+Set to 0 to return just metadata, i.e. data frame containing correctly
+typed (but empty) columns along with all data frame and variable metadata.}
+
+\item{progress}{Display a progress bar? The default, \code{NULL}, only displays
+it in an interactive session. The automatic progress bar can be disabled
+with \code{options(haven.show_progress = FALSE)}.}
 
 \item{.name_repair}{Treatment of problematic column names:
 \itemize{
@@ -70,6 +70,8 @@ specified columns will be read from \code{data_file}.}
 \item \code{"check_unique"}: (default value), no name repair, but check they are
 \code{unique},
 \item \code{"universal"}: Make the names \code{unique} and syntactic
+\item \code{"unique_quiet"}: Same as \code{"unique"}, but "quiet"
+\item \code{"universal_quiet"}: Same as \code{"universal"}, but "quiet"
 \item a function: apply custom name repair (e.g., \code{.name_repair = make.names}
 for names in the style of base R).
 \item A purrr-style anonymous function, see \code{\link[rlang:as_function]{rlang::as_function()}}
@@ -79,11 +81,16 @@ This argument is passed on as \code{repair} to \code{\link[vctrs:vec_as_names]{v
 See there for more details on these terms and the strategies used
 to enforce them.}
 
-\item{data}{Data frame to write.}
+\item{data}{Data frame to write. File and variable metadata stored with
+\code{\link[=meta]{meta()}} is used where possible; see \code{\link[=meta_df_stata]{meta_df_stata()}} and
+\code{\link[=meta_var_stata]{meta_var_stata()}} for the fields that affect the output.}
 
 \item{path}{Path to a file where the data will be written.}
 
-\item{version}{File version to use. Supports versions 8-15.}
+\item{version}{File version to use. Supports versions 8-15. Defaults to
+the version recorded in the metadata of \code{data} (if it was read with
+\code{\link[=read_dta]{read_dta()}}), otherwise 14. See the "Stata versions" section below for
+details on compatibility.}
 
 \item{label}{Dataset label to use, or \code{NULL}. Defaults to the value stored in
 the "label" attribute of \code{data}. Must be <= 80 characters.}
@@ -114,10 +121,16 @@ A tibble, data frame variant with nice defaults.
 Variable labels are stored in the "label" attribute of each variable.
 It is not printed on the console, but the RStudio viewer will show it.
 
-If a dataset label is defined in Stata, it will stored in the "label"
-attribute of the tibble.
+Value labels are preserved with the \code{\link[=labelled]{labelled()}} class. Labelled vectors
+are an intermediate representation that preserves the original value
+labels, not a regular R factor. Convert labelled categorical variables
+with \code{\link[=as_factor]{as_factor()}}, or remove value labels with \code{\link[=zap_labels]{zap_labels()}} if you
+need plain R vectors for analysis. See \code{vignette("semantics")} for more
+details.
 
-\code{write_dta()} returns the input \code{data} invisibly.
+The data frame and each variable also carry metadata read from the file;
+access it with \code{\link[=meta]{meta()}}. See \code{\link[=meta_var_sas]{meta_var_sas()}}, \code{\link[=meta_var_spss]{meta_var_spss()}}, and
+\code{\link[=meta_var_stata]{meta_var_stata()}} for the format-specific fields.
 }
 \description{
 Currently haven can read and write logical, integer, numeric, character
@@ -140,6 +153,36 @@ default encoding, "latin1". If you encounter an error such as
 
 For Stata 14 and later, you should not need to manually specify \code{encoding}
 value unless the value was incorrectly recorded in the source file.
+}
+
+\section{Stata versions}{
+
+The \code{version} argument controls which Stata file format is used, which
+determines compatibility with different versions and flavours of Stata.
+The following table shows the supported versions:
+
+\tabular{llll}{
+\strong{version} \tab \strong{File format} \tab \strong{Stata version} \tab \strong{Compatible flavours} \cr
+8-9   \tab 113 \tab Stata 8-9   \tab BE, SE, MP \cr
+10-11 \tab 114 \tab Stata 10-11 \tab BE, SE, MP \cr
+12    \tab 115 \tab Stata 12    \tab BE, SE, MP \cr
+13    \tab 117 \tab Stata 13    \tab BE, SE, MP \cr
+14    \tab 118 \tab Stata 14+   \tab BE, SE, MP \cr
+15    \tab 119 \tab Stata 15+   \tab MP only
+}
+
+In most cases you should use the default \code{version = 14}:
+\itemize{
+\item Versions 8-14 create files readable by all flavours of Stata
+(Stata/BE, Stata/SE, and Stata/MP).
+\item Version 15 creates format 119 files, designed for datasets exceeding
+32,767 variables. These files can only be opened by Stata/MP, even if
+your dataset has fewer variables. Stata/BE and Stata/SE will refuse to
+open these files with an error like "dataset too large".
+}
+
+Only use \code{version = 15} if you need to write a dataset with more than 32,767
+variables and your recipients have access to Stata/MP.
 }
 
 \examples{

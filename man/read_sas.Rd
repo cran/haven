@@ -2,7 +2,8 @@
 % Please edit documentation in R/haven-sas.R
 \name{read_sas}
 \alias{read_sas}
-\title{Read SAS files}
+\alias{write_sas}
+\title{Read and write SAS files}
 \usage{
 read_sas(
   data_file,
@@ -12,30 +13,41 @@ read_sas(
   col_select = NULL,
   skip = 0L,
   n_max = Inf,
-  cols_only = deprecated(),
+  progress = NULL,
   .name_repair = "unique"
 )
+
+write_sas(data, path)
 }
 \arguments{
-\item{data_file, catalog_file}{Path to data and catalog files. The files are
-processed with \code{\link[readr:datasource]{readr::datasource()}}.}
+\item{data_file, catalog_file}{Data and catalog files. Each can be a path,
+a URL, a connection, or a raw vector.}
 
 \item{encoding, catalog_encoding}{The character encoding used for the
-\code{data_file} and \code{catalog_encoding} respectively. A value of \code{NULL} uses the
+\code{data_file} and \code{catalog_file} respectively. A value of \code{NULL} uses the
 encoding specified in the file; use this argument to override it if it is
-incorrect.}
+incorrect. Catalog files often don't specify an encoding, in which case
+the encoding of \code{data_file} is used.}
 
-\item{col_select}{One or more selection expressions, like in
-\code{\link[dplyr:select]{dplyr::select()}}. Use \code{c()} or \code{list()} to use more than one expression.
-See \code{?dplyr::select} for details on available selection options. Only the
-specified columns will be read from \code{data_file}.}
+\item{col_select}{Columns to include in the results. You can use the same
+mini-language as \code{dplyr::select()} to refer to the columns by name. Use
+\code{c()} to use more than one selection expression. Although this
+usage is less common, \code{col_select} also accepts a numeric column index. See
+\code{\link[tidyselect:language]{?tidyselect::language}} for full details on the
+selection language.
+
+Predicates using \code{\link[tidyselect:where]{where()}} are not supported.}
 
 \item{skip}{Number of lines to skip before reading data.}
 
-\item{n_max}{Maximum number of lines to read.}
+\item{n_max}{Maximum number of lines to read.
 
-\item{cols_only}{\ifelse{html}{\href{https://lifecycle.r-lib.org/articles/stages.html#deprecated}{\figure{lifecycle-deprecated.svg}{options: alt='[Deprecated]'}}}{\strong{[Deprecated]}} \code{cols_only} is no longer
-supported; use \code{col_select} instead.}
+Set to 0 to return just metadata, i.e. data frame containing correctly
+typed (but empty) columns along with all data frame and variable metadata.}
+
+\item{progress}{Display a progress bar? The default, \code{NULL}, only displays
+it in an interactive session. The automatic progress bar can be disabled
+with \code{options(haven.show_progress = FALSE)}.}
 
 \item{.name_repair}{Treatment of problematic column names:
 \itemize{
@@ -44,6 +56,8 @@ supported; use \code{col_select} instead.}
 \item \code{"check_unique"}: (default value), no name repair, but check they are
 \code{unique},
 \item \code{"universal"}: Make the names \code{unique} and syntactic
+\item \code{"unique_quiet"}: Same as \code{"unique"}, but "quiet"
+\item \code{"universal_quiet"}: Same as \code{"universal"}, but "quiet"
 \item a function: apply custom name repair (e.g., \code{.name_repair = make.names}
 for names in the style of base R).
 \item A purrr-style anonymous function, see \code{\link[rlang:as_function]{rlang::as_function()}}
@@ -52,20 +66,43 @@ for names in the style of base R).
 This argument is passed on as \code{repair} to \code{\link[vctrs:vec_as_names]{vctrs::vec_as_names()}}.
 See there for more details on these terms and the strategies used
 to enforce them.}
+
+\item{data}{Data frame to write. File and variable metadata stored with
+\code{\link[=meta]{meta()}} is used where possible; see \code{\link[=meta_df_sas]{meta_df_sas()}} and \code{\link[=meta_var_sas]{meta_var_sas()}}
+for the fields that affect the output.}
+
+\item{path}{Path to file where the data will be written.}
 }
 \value{
 A tibble, data frame variant with nice defaults.
 
-Variable labels are stored in the "label" attribute of each variable. It is
-not printed on the console, but the RStudio viewer will show it.
+Variable labels are stored in the "label" attribute of each variable.
+It is not printed on the console, but the RStudio viewer will show it.
 
-\code{write_sas()} returns the input \code{data} invisibly.
+Value labels are preserved with the \code{\link[=labelled]{labelled()}} class. Labelled vectors
+are an intermediate representation that preserves the original value
+labels, not a regular R factor. Convert labelled categorical variables
+with \code{\link[=as_factor]{as_factor()}}, or remove value labels with \code{\link[=zap_labels]{zap_labels()}} if you
+need plain R vectors for analysis. See \code{vignette("semantics")} for more
+details.
+
+The data frame and each variable also carry metadata read from the file;
+access it with \code{\link[=meta]{meta()}}. See \code{\link[=meta_var_sas]{meta_var_sas()}}, \code{\link[=meta_var_spss]{meta_var_spss()}}, and
+\code{\link[=meta_var_stata]{meta_var_stata()}} for the format-specific fields.
 }
 \description{
 \code{read_sas()} supports both sas7bdat files and the accompanying sas7bcat files
-that SAS uses to record value labels.
+that SAS uses to record value labels. \code{write_sas()} creates sas7bdat files;
+it does not write value labels.
+
+The sas7bdat format is closed and undocumented, so if you need an open
+format, instead consider \code{\link[=write_xpt]{write_xpt()}}, the SAS transport format.
 }
 \examples{
 path <- system.file("examples", "iris.sas7bdat", package = "haven")
 read_sas(path)
+
+tmp <- tempfile(fileext = ".sas7bdat")
+write_sas(mtcars, tmp)
+read_sas(tmp)
 }

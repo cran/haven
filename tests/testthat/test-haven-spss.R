@@ -6,8 +6,8 @@ test_that("variable label stored as attributes", {
 })
 
 test_that("value labels stored as labelled class", {
-  num <- zap_formats(read_spss(test_path("spss/labelled-num.sav")))
-  str <- zap_formats(read_spss(test_path("spss/labelled-str.sav")))
+  num <- zap_meta(read_spss(test_path("spss/labelled-num.sav")))
+  str <- zap_meta(read_spss(test_path("spss/labelled-str.sav")))
 
   expect_equal(num[[1]], labelled(1, c("This is one" = 1)))
   expect_equal(str[[1]], labelled(c("M", "F"), c(Female = "F", Male = "M")))
@@ -58,10 +58,11 @@ test_that("formats roundtrip", {
   write_sav(df, tmp)
   df2 <- read_sav(tmp)
 
-  expect_equal(df$a, df2$a)
-  expect_equal(df$b, df2$b)
-  expect_equal(df$c, df2$c)
-  expect_equal(df$d, df2$d)
+  expect_equal(
+    lapply(df2, \(x) meta(x)@format),
+    # ReadStat now sets the string format width to match the stored width
+    list(a = "F1.0", b = "F2.1", c = "N2", d = "A4")
+  )
 })
 
 test_that("widths roundtrip", {
@@ -78,10 +79,48 @@ test_that("widths roundtrip", {
   write_sav(df, tmp)
   df2 <- read_sav(tmp)
 
-  expect_equal(df$a, zap_formats(df2$a))
-  expect_equal(df$b, zap_formats(df2$b))
-  expect_equal(df$c, zap_formats(df2$c))
-  expect_equal(df$d, zap_formats(df2$d))
+  expect_equal(
+    lapply(df2, \(x) meta(x)@display_width),
+    list(a = 10L, b = 11L, c = 12L, d = 10L)
+  )
+})
+
+test_that("write_sav() roundtrips metadata", {
+  created <- as.POSIXct("2020-01-01 10:00:00", tz = "UTC")
+  df <- tibble::tibble(x = c(1, 2), y = c("a", "b"))
+  meta(df$x) <- meta_var_spss(
+    format = "F8.2",
+    display_width = 12,
+    measure = "ordinal",
+    alignment = "center"
+  )
+  meta(df$y) <- meta_var_spss(
+    format = "A20",
+    width = 20,
+    display_width = 15,
+    measure = "nominal",
+    alignment = "left"
+  )
+  meta(df) <- meta_df_spss(created = created, notes = c("note 1", "note 2"))
+
+  out <- roundtrip_file(df, "sav")
+  expect_equal(meta(out$x), meta(df$x))
+  expect_equal(meta(out$y), meta(df$y))
+  expect_equal(meta(out)@created, created)
+  expect_equal(meta(out)@notes, c("note 1", "note 2"))
+})
+
+test_that("long string ghost names don't collide with real variables", {
+  df <- tibble::tibble(
+    Q2 = paste(rep("a", 800), collapse = ""),
+    Q23 = paste(rep("b", 300), collapse = "")
+  )
+
+  df2 <- roundtrip_sav(df)
+
+  expect_named(df2, c("Q2", "Q23"))
+  expect_equal(df2$Q2, df$Q2)
+  expect_equal(df2$Q23, df$Q23)
 })
 
 test_that("only selected columns are read", {
@@ -120,6 +159,26 @@ test_that("can limit the number of rows to read", {
   expect_equal(rows_with_limit(-1), n)
 })
 
+test_that("n_max = 0 returns correctly typed empty columns with metadata", {
+  full <- read_spss(test_path("spss/datetime.sav"))
+  empty <- read_spss(test_path("spss/datetime.sav"), n_max = 0)
+
+  expect_equal(nrow(empty), 0)
+  expect_equal(lapply(empty, class), lapply(full, class))
+  expect_equal(lapply(empty, attr, "label"), lapply(full, attr, "label"))
+  expect_equal(attr(empty, "haven_meta"), attr(full, "haven_meta"))
+})
+
+test_that("n_max = 0 returns correctly typed empty columns with metadata (por)", {
+  full <- read_por(test_path("spss/sample.por"))
+  empty <- read_por(test_path("spss/sample.por"), n_max = 0)
+
+  expect_equal(nrow(empty), 0)
+  expect_equal(lapply(empty, class), lapply(full, class))
+  expect_equal(lapply(empty, attr, "label"), lapply(full, attr, "label"))
+  expect_equal(attr(empty, "haven_meta"), attr(full, "haven_meta"))
+})
+
 # User-defined missings ---------------------------------------------------
 
 test_that("user-defined missing values read as missing by default", {
@@ -147,7 +206,106 @@ test_that("system missings read as NA", {
 })
 
 
+# read_por ----------------------------------------------------------------
+
+# sample.por from https://github.com/Roche/pyreadstat/blob/master/test_data/basic/sample.por
+
+test_that("read_por reads data and labels", {
+  df <- read_por(test_path("spss/sample.por"))
+
+  expect_equal(dim(df), c(5, 7))
+  expect_equal(attr(df$MYCHAR, "label"), "character")
+  expect_equal(attr(df$MYLABL, "labels"), c(Male = 1, Female = 2))
+  expect_s3_class(df$MYDATE, "Date")
+  expect_s3_class(df$DTIME, "POSIXct")
+  expect_s3_class(df$MYTIME, "hms")
+})
+
+test_that("read_por captures variable metadata", {
+  df <- read_por(test_path("spss/sample.por"))
+
+  expect_equal(
+    meta(df$MYCHAR),
+    meta_var_spss(format = "A1", display_width = 1, width = 1)
+  )
+  expect_equal(
+    meta(df$MYNUM),
+    meta_var_spss(format = "F8.2", display_width = 8)
+  )
+})
+
+test_that("read_por captures file metadata", {
+  df <- read_por(test_path("spss/sample.por"))
+
+  meta <- meta(df)
+  expect_s3_class(meta, "haven::meta_df_spss")
+  # File timestamps are wall-clock times that readstat interprets in the
+  # local time zone
+  expect_equal(
+    meta@created,
+    as.POSIXct("2018-12-16 17:28:21", tz = Sys.timezone()),
+    ignore_attr = "tzone"
+  )
+  expect_equal(
+    meta@notes[1],
+    "some test text as notes"
+  )
+})
+
+test_that("read_spss dispatches to read_por for .por files", {
+  expect_equal(
+    read_spss(test_path("spss/sample.por")),
+    read_por(test_path("spss/sample.por"))
+  )
+})
+
+# Multiple response sets ----------------------------------------------------
+
+# multiple-response-sets.sav from
+# https://github.com/Roche/pyreadstat/blob/master/test_data/multiple_response/simple_alltypes.sav
+
+test_that("read_sav captures multiple response sets", {
+  df <- read_sav(test_path("spss/multiple-response-sets.sav"))
+
+  mr_sets <- meta(df)@mr_sets
+  expect_equal(
+    mr_sets,
+    list(
+      # SPSS prefixes multiple response set names with "$"
+      `$categorical_array` = list(
+        label = "",
+        type = "category",
+        counted_value = NULL,
+        variables = c("ca_subvar_1", "ca_subvar_2", "ca_subvar_3")
+      ),
+      `$mymrset` = list(
+        label = "My multiple response set",
+        type = "dichotomy",
+        counted_value = "1",
+        variables = c("bool1", "bool2", "bool3")
+      )
+    )
+  )
+})
+
+test_that("files without mr sets have NULL mr_sets", {
+  df <- read_sav(test_path("spss/datetime.sav"))
+  expect_null(meta(df)@mr_sets)
+})
+
 # write_sav ---------------------------------------------------------------
+
+test_that("write_sav() writes file label", {
+  df <- structure(tibble(x = 1), label = "abc")
+  expect_equal(attr(roundtrip_sav(df), "label"), "abc")
+  expect_equal(attr(roundtrip_sav(df, label = "def"), "label"), "def")
+  expect_null(attr(roundtrip_sav(df, label = NULL), "label"))
+
+  expect_snapshot(
+    write_sav(df, tempfile(), label = strrep("a", 65)),
+    error = TRUE
+  )
+})
 
 test_that("can roundtrip basic types", {
   x <- runif(10)
@@ -271,10 +429,10 @@ test_that("na_range roundtrips successfully with mismatched type", {
   x_vec <- 1:10
   x_na <- c(1, 10)
   df <- tibble(
-    x_int_int   = labelled_spss(as.integer(x_vec), na_range = as.integer(x_na)),
-    x_int_real  = labelled_spss(as.integer(x_vec), na_range = as.numeric(x_na)),
+    x_int_int = labelled_spss(as.integer(x_vec), na_range = as.integer(x_na)),
+    x_int_real = labelled_spss(as.integer(x_vec), na_range = as.numeric(x_na)),
     x_real_real = labelled_spss(as.numeric(x_vec), na_range = as.numeric(x_na)),
-    x_real_int  = labelled_spss(as.numeric(x_vec), na_range = as.integer(x_na))
+    x_real_int = labelled_spss(as.numeric(x_vec), na_range = as.integer(x_na))
   )
 
   path <- tempfile()
@@ -282,9 +440,18 @@ test_that("na_range roundtrips successfully with mismatched type", {
   df2 <- read_sav(path, user_na = TRUE)
 
   expect_equal(attr(df2$x_int_int, "na_range"), attr(df$x_int_int, "na_range"))
-  expect_equal(attr(df2$x_int_real, "na_range"), attr(df$x_int_real, "na_range"))
-  expect_equal(attr(df2$x_real_real, "na_range"), attr(df$x_real_real, "na_range"))
-  expect_equal(attr(df2$x_real_int, "na_range"), attr(df$x_real_int, "na_range"))
+  expect_equal(
+    attr(df2$x_int_real, "na_range"),
+    attr(df$x_int_real, "na_range")
+  )
+  expect_equal(
+    attr(df2$x_real_real, "na_range"),
+    attr(df$x_real_real, "na_range")
+  )
+  expect_equal(
+    attr(df2$x_real_int, "na_range"),
+    attr(df$x_real_int, "na_range")
+  )
 })
 
 
@@ -293,8 +460,7 @@ test_that("spss string labelleds are round tripped", {
     x = labelled_spss(
       c("1", "2", "3", "99"),
       labels = c(one = "1"),
-      na_values = "99",
-      na_range = c("2", "3")
+      na_values = "99"
     )
   )
 
@@ -303,12 +469,32 @@ test_that("spss string labelleds are round tripped", {
 
   df2 <- read_sav(path)
   expect_s3_class(df2$x, "haven_labelled")
-  expect_equal(as.character(df2$x), c("1", NA, NA, NA))
+  expect_equal(as.character(df2$x), c("1", "2", "3", NA))
 
   df3 <- read_sav(path, user_na = TRUE)
   expect_s3_class(df3$x, "haven_labelled_spss")
   expect_equal(attr(df3$x, "na_values"), attr(df$x, "na_values"))
-  expect_equal(attr(df3$x, "na_range"), attr(df$x, "na_range"))
+})
+
+test_that("string variables can't have missing value ranges", {
+  df <- tibble(
+    x = labelled_spss("a", na_range = c("a", "b"))
+  )
+
+  expect_snapshot(error = TRUE, {
+    write_sav(df, tempfile())
+  })
+})
+
+
+# PSPP Docs - https://www.gnu.org/software/pspp/pspp-dev/pspp-dev.html#Long-String-Value-Labels-Record
+# Identified in #587
+test_that("spss long string value labels are round tripped", {
+  x <- labelled("24_week_arm_1", labels = c(`8 week` = "client_status_arm_1"))
+  expect_equal(roundtrip_var(x, "sav"), x)
+
+  x <- labelled("24_week_arm_1", labels = c(`8 week` = "client_status"))
+  expect_equal(roundtrip_var(x, "sav"), x)
 })
 
 
@@ -329,7 +515,10 @@ test_that("labels are converted to utf-8", {
   v_latin1 <- labelled(3:1, setNames(1:3, labels_latin1))
 
   expect_equal(names(attr(roundtrip_var(v_utf8, "sav"), "labels")), labels_utf8)
-  expect_equal(names(attr(roundtrip_var(v_latin1, "sav"), "labels")), labels_utf8)
+  expect_equal(
+    names(attr(roundtrip_var(v_latin1, "sav"), "labels")),
+    labels_utf8
+  )
 })
 
 
@@ -364,7 +553,7 @@ test_that("complain about invalid variable names", {
   expect_error(
     {
       df <- data.frame(a = 1, A = 1, b = 1)
-      names(df) <- c("流水号",  "$性别",  "年龄.")
+      names(df) <- c("流水号", "$性别", "年龄.")
       write_sav(df, tempfile())
 
       names(df) <- c(
@@ -385,7 +574,6 @@ test_that("complain about invalid variable names", {
 })
 
 test_that("invisibly returns original data unaltered", {
-
   df <- tibble(
     x = 1:5,
     dt = seq(
@@ -423,4 +611,75 @@ test_that("all compression types roundtrip successfully", {
   expect_equal(roundtrip_sav(df, compress = "byte"), df)
   expect_equal(roundtrip_sav(df, compress = "none"), df)
   expect_equal(roundtrip_sav(df, compress = "zsav"), df)
+})
+
+# File metadata -----------------------------------------------------------
+
+test_that("read_sav captures variable metadata", {
+  out <- read_sav(test_path("spss/labelled-str.sav"))
+
+  expect_equal(
+    meta(out[[1]]),
+    meta_var_spss(
+      format = "A1",
+      display_width = 8,
+      width = 1,
+      measure = "nominal",
+      alignment = "left"
+    )
+  )
+  expect_null(attr(out[[1]], "format.spss"))
+})
+
+test_that("read_sav attaches file timestamps", {
+  df <- tibble(x = 1:3)
+  before <- Sys.time()
+
+  path <- tempfile(fileext = ".sav")
+  write_sav(df, path)
+  out <- read_sav(path)
+
+  created <- meta(out)@created
+  modified <- meta(out)@modified
+  expect_s3_class(created, "POSIXct")
+  expect_s3_class(modified, "POSIXct")
+  expect_true(created >= before - 60 && created <= Sys.time() + 60)
+  expect_true(modified >= before - 60 && modified <= Sys.time() + 60)
+})
+
+test_that("read_sav checks its inputs", {
+  path <- test_path("spss/datetime.sav")
+  expect_snapshot(error = TRUE, {
+    read_sav(path, encoding = 1)
+    read_sav(path, user_na = "yes")
+    read_sav(path, skip = -1)
+  })
+})
+
+test_that("write_sav checks its inputs", {
+  path <- tempfile(fileext = ".sav")
+  expect_snapshot(error = TRUE, {
+    write_sav(1, path)
+    write_sav(mtcars, path, adjust_tz = "yes")
+  })
+})
+
+test_that("progress bar is closed when parsing fails", {
+  skip_on_cran()
+  local_options(
+    cli.progress_show_after = 0,
+    cli.progress_handlers_only = "logger"
+  )
+  # .sav ticks the progress bar as it reads, then fails on the short read
+  # (other formats fail before any progress ticks)
+  df <- do.call(rbind, replicate(100, mtcars, simplify = FALSE))
+  path <- tempfile(fileext = ".sav")
+  write_sav(df, path)
+  bytes <- readBin(path, "raw", file.size(path))
+  writeBin(bytes[seq_len(length(bytes) - 100)], path)
+
+  out <- capture.output(
+    . <- try(read_sav(path, progress = TRUE), silent = TRUE)
+  )
+  expect_match(out, "terminated", fixed = TRUE, all = FALSE)
 })

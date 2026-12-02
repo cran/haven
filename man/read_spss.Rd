@@ -14,6 +14,7 @@ read_sav(
   col_select = NULL,
   skip = 0,
   n_max = Inf,
+  progress = NULL,
   .name_repair = "unique"
 )
 
@@ -23,10 +24,17 @@ read_por(
   col_select = NULL,
   skip = 0,
   n_max = Inf,
+  progress = NULL,
   .name_repair = "unique"
 )
 
-write_sav(data, path, compress = c("byte", "none", "zsav"), adjust_tz = TRUE)
+write_sav(
+  data,
+  path,
+  compress = c("byte", "none", "zsav"),
+  adjust_tz = TRUE,
+  label = attr(data, "label")
+)
 
 read_spss(
   file,
@@ -34,25 +42,13 @@ read_spss(
   col_select = NULL,
   skip = 0,
   n_max = Inf,
+  progress = NULL,
   .name_repair = "unique"
 )
 }
 \arguments{
-\item{file}{Either a path to a file, a connection, or literal data
-(either a single string or a raw vector).
-
-Files ending in \code{.gz}, \code{.bz2}, \code{.xz}, or \code{.zip} will
-be automatically uncompressed. Files starting with \verb{http://},
-\verb{https://}, \verb{ftp://}, or \verb{ftps://} will be automatically
-downloaded. Remote gz files can also be automatically downloaded and
-decompressed.
-
-Literal data is most useful for examples and tests. To be recognised as
-literal data, the input must be either wrapped with \code{I()}, be a string
-containing at least one new line, or be a vector containing at least one
-string with a new line.
-
-Using a value of \code{\link[readr:clipboard]{clipboard()}} will read from the system clipboard.}
+\item{file}{Either a path to a file, a URL, a connection, or a raw vector.
+Remote files are downloaded before reading.}
 
 \item{encoding}{The character encoding used for the file. The default,
 \code{NULL}, use the encoding specified in the file, but sometimes this
@@ -62,14 +58,25 @@ value is incorrect and it is useful to be able to override it.}
 be read into \code{\link[=labelled_spss]{labelled_spss()}} objects. If \code{FALSE}, the
 default, user-defined missings will be converted to \code{NA}.}
 
-\item{col_select}{One or more selection expressions, like in
-\code{\link[dplyr:select]{dplyr::select()}}. Use \code{c()} or \code{list()} to use more than one expression.
-See \code{?dplyr::select} for details on available selection options. Only the
-specified columns will be read from \code{data_file}.}
+\item{col_select}{Columns to include in the results. You can use the same
+mini-language as \code{dplyr::select()} to refer to the columns by name. Use
+\code{c()} to use more than one selection expression. Although this
+usage is less common, \code{col_select} also accepts a numeric column index. See
+\code{\link[tidyselect:language]{?tidyselect::language}} for full details on the
+selection language.
+
+Predicates using \code{\link[tidyselect:where]{where()}} are not supported.}
 
 \item{skip}{Number of lines to skip before reading data.}
 
-\item{n_max}{Maximum number of lines to read.}
+\item{n_max}{Maximum number of lines to read.
+
+Set to 0 to return just metadata, i.e. data frame containing correctly
+typed (but empty) columns along with all data frame and variable metadata.}
+
+\item{progress}{Display a progress bar? The default, \code{NULL}, only displays
+it in an interactive session. The automatic progress bar can be disabled
+with \code{options(haven.show_progress = FALSE)}.}
 
 \item{.name_repair}{Treatment of problematic column names:
 \itemize{
@@ -78,6 +85,8 @@ specified columns will be read from \code{data_file}.}
 \item \code{"check_unique"}: (default value), no name repair, but check they are
 \code{unique},
 \item \code{"universal"}: Make the names \code{unique} and syntactic
+\item \code{"unique_quiet"}: Same as \code{"unique"}, but "quiet"
+\item \code{"universal_quiet"}: Same as \code{"universal"}, but "quiet"
 \item a function: apply custom name repair (e.g., \code{.name_repair = make.names}
 for names in the style of base R).
 \item A purrr-style anonymous function, see \code{\link[rlang:as_function]{rlang::as_function()}}
@@ -87,7 +96,9 @@ This argument is passed on as \code{repair} to \code{\link[vctrs:vec_as_names]{v
 See there for more details on these terms and the strategies used
 to enforce them.}
 
-\item{data}{Data frame to write.}
+\item{data}{Data frame to write. File and variable metadata stored with
+\code{\link[=meta]{meta()}} is used where possible; see \code{\link[=meta_df_spss]{meta_df_spss()}} and
+\code{\link[=meta_var_spss]{meta_var_spss()}} for the fields that affect the output.}
 
 \item{path}{Path to a file where the data will be written.}
 
@@ -116,6 +127,9 @@ preserving between-time-point differences is critical.
 e.g. \code{"2010-01-01 09:00:00 NZDT"} will be written as
 \code{"2009-12-31 20:00:00"}.
 }}
+
+\item{label}{Dataset label to use, or \code{NULL}. Defaults to the value stored in
+the "label" attribute of \code{data}. Must be <= 64 bytes.}
 }
 \value{
 A tibble, data frame variant with nice defaults.
@@ -123,7 +137,16 @@ A tibble, data frame variant with nice defaults.
 Variable labels are stored in the "label" attribute of each variable.
 It is not printed on the console, but the RStudio viewer will show it.
 
-\code{write_sav()} returns the input \code{data} invisibly.
+Value labels are preserved with the \code{\link[=labelled]{labelled()}} class. Labelled vectors
+are an intermediate representation that preserves the original value
+labels, not a regular R factor. Convert labelled categorical variables
+with \code{\link[=as_factor]{as_factor()}}, or remove value labels with \code{\link[=zap_labels]{zap_labels()}} if you
+need plain R vectors for analysis. See \code{vignette("semantics")} for more
+details.
+
+The data frame and each variable also carry metadata read from the file;
+access it with \code{\link[=meta]{meta()}}. See \code{\link[=meta_var_sas]{meta_var_sas()}}, \code{\link[=meta_var_spss]{meta_var_spss()}}, and
+\code{\link[=meta_var_stata]{meta_var_stata()}} for the format-specific fields.
 }
 \description{
 \code{read_sav()} reads both \code{.sav} and \code{.zsav} files; \code{write_sav()} creates

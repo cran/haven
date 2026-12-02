@@ -44,36 +44,67 @@ force_utc <- function(x) {
   }
 }
 
-skip_cols <- function(reader, col_select = NULL, ..., call = caller_env()) {
+select_cols <- function(
+  cols,
+  col_select = NULL,
+  name_repair = "unique",
+  call = caller_env()
+) {
+  cols <- vctrs::vec_as_names(cols, repair = name_repair, call = call)
+
   col_select <- enquo(col_select)
   if (quo_is_null(col_select)) {
-    return(character())
+    return(list(select = set_names(seq_along(cols), cols), skip = integer()))
   }
 
-  cols <- names(reader(..., n_max = 0L))
-  sels <- tidyselect::vars_select(cols, !!col_select)
+  data <- as.list(stats::setNames(seq_along(cols), cols))
 
-  if (length(sels) == 0) {
-    cli_abort("Can't find any columns matching {.arg col_select} in data.", call = call)
-  }
+  pos <- tidyselect::eval_select(
+    col_select,
+    data = data,
+    allow_rename = TRUE,
+    allow_empty = FALSE,
+    allow_predicates = FALSE,
+    error_call = call
+  )
 
-  setdiff(cols, sels)
+  list(
+    select = pos,
+    skip = as.integer(setdiff(seq_along(cols), pos) - 1L)
+  )
 }
 
-validate_n_max <- function(n, call = caller_env()) {
-  if (!is.numeric(n) && !is.na(n)) {
-    cli_abort("{.arg n_max} must be {.cls numeric}, not {.cls {class(n)[1]}}.", call = call)
-  }
+output_cols <- function(data, cols) {
+  set_names(data[rank(cols$select)], names(cols$select))
+}
 
-  if (length(n) != 1) {
-    cli_abort("{.arg n_max} must have length 1, not {length(n)}.", call = call)
-  }
+check_n_max <- function(n, arg = caller_arg(n), call = caller_env()) {
+  check_number_decimal(n, allow_na = TRUE, arg = arg, call = call)
 
   if (is.na(n) || is.infinite(n) || n < 0) {
     return(-1L)
   }
 
   as.integer(n)
+}
+
+# Creates a cli progress bar that is cleaned up when the calling frame exits.
+# `show` is the user-supplied `progress` argument: `NULL` shows the bar only
+# in interactive sessions (unless disabled via the `haven.show_progress`
+# option). Returns the bar object (as needed by cli's C API), or `NULL` if no
+# bar is shown.
+local_progress_bar <- function(show, frame = parent.frame()) {
+  check_bool(show, allow_null = TRUE, arg = "progress", call = frame)
+  show <- show %||%
+    (isTRUE(getOption("haven.show_progress", TRUE)) &&
+      is_interactive() &&
+      !isTRUE(getOption("rstudio.notebook.executing")))
+  if (!show) {
+    return(NULL)
+  }
+  id <- cli::cli_progress_bar(total = 100, .envir = frame)
+  # TODO: Remove once https://github.com/r-lib/cli/issues/850 is fixed
+  utils::getFromNamespace("clienv", "cli")$progress[[id]]
 }
 
 adjust_tz <- function(df) {
@@ -84,4 +115,50 @@ adjust_tz <- function(df) {
 
 var_names <- function(data, i) {
   names(data)[i]
+}
+
+# Returns either a length-1 character vector (a path to a local,
+# uncompressed file) or a raw vector containing the file contents.
+datasource <- function(file, call = caller_env()) {
+  if (is.raw(file)) {
+    return(file)
+  } else if (inherits(file, "connection")) {
+    return(read_connection(file))
+  }
+  check_string(file, arg = "file", call = call)
+
+  if (grepl("^(https?|ftps?)://", file)) {
+    tmp <- tempfile(fileext = paste0(".", tools::file_ext(file)))
+    on.exit(unlink(tmp), add = TRUE)
+    download_file(file, tmp)
+    # Return contents rather than path so `tmp` can be deleted on exit
+    return(readBin(tmp, "raw", file.size(tmp)))
+  }
+
+  if (!file.exists(file)) {
+    cli::cli_abort("{.path {file}} does not exist.", call = call)
+  }
+
+  normalizePath(file)
+}
+
+download_file <- function(url, destfile) {
+  utils::download.file(url, destfile, quiet = TRUE, mode = "wb")
+}
+
+read_connection <- function(con, chunk_size = 64 * 1024L) {
+  if (!isOpen(con)) {
+    open(con, "rb")
+    on.exit(close(con), add = TRUE)
+  }
+
+  chunks <- list()
+  repeat {
+    chunk <- readBin(con, "raw", chunk_size)
+    if (length(chunk) == 0) {
+      break
+    }
+    chunks[[length(chunks) + 1]] <- chunk
+  }
+  unlist(chunks, use.names = FALSE) %||% raw()
 }

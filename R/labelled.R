@@ -48,8 +48,13 @@ labelled <- function(x = double(), labels = NULL, label = NULL) {
   validate_labelled(new_labelled(x, labels = labels, label = label))
 }
 
-new_labelled <- function(x = double(), labels = NULL, label = NULL,
-                         ..., class = character()) {
+new_labelled <- function(
+  x = double(),
+  labels = NULL,
+  label = NULL,
+  ...,
+  class = character()
+) {
   if (!is.numeric(x) && !is.character(x)) {
     cli_abort("{.arg x} must be a numeric or a character vector.")
   }
@@ -60,7 +65,8 @@ new_labelled <- function(x = double(), labels = NULL, label = NULL,
     cli_abort("{.arg label} must be a character vector of length one.")
   }
 
-  new_vctr(x,
+  new_vctr(
+    x,
     labels = labels,
     label = label,
     ...,
@@ -108,7 +114,7 @@ median.haven_labelled <- function(x, na.rm = TRUE, ...) {
   if (is.character(x)) {
     cli_abort("Can't compute median of {.cls labelled<character>}.")
   }
-  median(vec_data(x), na.rm = TRUE, ...)
+  median(vec_data(x), na.rm = na.rm, ...)
 }
 
 #' @importFrom stats quantile
@@ -216,9 +222,11 @@ is.labelled <- function(x) inherits(x, "haven_labelled")
 #' @export
 vec_ptype2.double.haven_labelled <- function(x, y, ...) {
   data_type <- vec_ptype2(x, vec_data(y), ...)
-  new_labelled(data_type,
+  new_labelled(
+    data_type,
     labels = vec_cast_named(attr(y, "labels"), data_type),
-    label = attr(y, "label", exact = TRUE)
+    label = attr(y, "label", exact = TRUE),
+    haven_meta = attr(y, "haven_meta", exact = TRUE)
   )
 }
 #' @export
@@ -233,13 +241,25 @@ vec_ptype2.haven_labelled.integer <- vec_ptype2.haven_labelled.double
 vec_ptype2.haven_labelled.character <- vec_ptype2.haven_labelled.double
 
 #' @export
-vec_ptype2.haven_labelled.haven_labelled <- function(x, y, ..., x_arg = "", y_arg = "") {
+vec_ptype2.haven_labelled.haven_labelled <- function(
+  x,
+  y,
+  ...,
+  x_arg = "",
+  y_arg = ""
+) {
   # Use x as the prototype if the input vectors have matching metadata
   if (identical(attributes(x), attributes(y))) {
     return(x)
   }
 
-  data_type <- vec_ptype2(vec_data(x), vec_data(y), ..., x_arg = x_arg, y_arg = y_arg)
+  data_type <- vec_ptype2(
+    vec_data(x),
+    vec_data(y),
+    ...,
+    x_arg = x_arg,
+    y_arg = y_arg
+  )
 
   # Prefer labels from LHS
   x_labels <- vec_cast_named(attr(x, "labels"), data_type, x_arg = x_arg)
@@ -249,14 +269,25 @@ vec_ptype2.haven_labelled.haven_labelled <- function(x, y, ..., x_arg = "", y_ar
   # Prefer labels from LHS
   label <- attr(x, "label", exact = TRUE) %||% attr(y, "label", exact = TRUE)
 
-  new_labelled(data_type, labels = labels, label = label)
+  # Prefer metadata from LHS
+  haven_meta <- attr(x, "haven_meta", exact = TRUE) %||%
+    attr(y, "haven_meta", exact = TRUE)
+
+  new_labelled(
+    data_type,
+    labels = labels,
+    label = label,
+    haven_meta = haven_meta
+  )
 }
 
 
 #' @export
 vec_cast.double.haven_labelled <- function(x, to, ...) vec_cast(vec_data(x), to)
 #' @export
-vec_cast.integer.haven_labelled <- function(x, to, ...) vec_cast(vec_data(x), to)
+vec_cast.integer.haven_labelled <- function(x, to, ...) {
+  vec_cast(vec_data(x), to)
+}
 #' @export
 vec_cast.character.haven_labelled <- function(x, to, ...) {
   if (is.character(x)) {
@@ -267,27 +298,48 @@ vec_cast.character.haven_labelled <- function(x, to, ...) {
 }
 
 #' @export
-vec_cast.haven_labelled.haven_labelled <- function(x, to, ..., x_arg = "", to_arg = "") {
+vec_cast.haven_labelled.haven_labelled <- function(
+  x,
+  to,
+  ...,
+  x_arg = "",
+  to_arg = ""
+) {
   # Don't perform any processing if the input vectors have matching metadata
   if (identical(attributes(x), attributes(to))) {
     return(x)
   }
 
-  out_data <- vec_cast(vec_data(x), vec_data(to), ..., x_arg = x_arg, to_arg = to_arg)
+  out_data <- vec_cast(
+    vec_data(x),
+    vec_data(to),
+    ...,
+    x_arg = x_arg,
+    to_arg = to_arg
+  )
 
   x_labels <- attr(x, "labels")
   to_labels <- attr(to, "labels")
   out_labels <- to_labels %||% x_labels
 
-  out <- labelled(out_data,
+  out <- labelled(
+    out_data,
     labels = out_labels,
     label = attr(x, "label", exact = TRUE)
   )
 
+  # Prefer metadata from `x`
+  attr(out, "haven_meta") <- attr(x, "haven_meta", exact = TRUE) %||%
+    attr(to, "haven_meta", exact = TRUE)
+
   # do we lose tagged na values?
   if (is.double(x) && !is.double(out)) {
     lossy <- is_tagged_na(x)
-    maybe_lossy_cast(out, x, to, lossy,
+    maybe_lossy_cast(
+      out,
+      x,
+      to,
+      lossy,
       x_arg = x_arg,
       to_arg = to_arg,
       details = "Only doubles can hold tagged na values."
@@ -297,10 +349,20 @@ vec_cast.haven_labelled.haven_labelled <- function(x, to, ..., x_arg = "", to_ar
   # do any values become unlabelled?
   if (!is.null(to_labels)) {
     lossy <- x %in% x_labels[!x_labels %in% out_labels]
-    maybe_lossy_cast(out, x, to, lossy,
+    maybe_lossy_cast(
+      out,
+      x,
+      to,
+      lossy,
       x_arg = x_arg,
       to_arg = to_arg,
-      details = paste0("Values are labelled in `", x_arg, "` but not in `", to_arg, "`.")
+      details = paste0(
+        "Values are labelled in `",
+        x_arg,
+        "` but not in `",
+        to_arg,
+        "`."
+      )
     )
   }
 
@@ -356,3 +418,24 @@ vec_arith.numeric.haven_labelled <- function(op, x, y, ...) {
 vec_math.haven_labelled <- function(.fn, .x, ...) {
   vec_math_base(.fn, .x, ...)
 }
+
+#' Labelled vector output
+#'
+#' @return A tibble, data frame variant with nice defaults.
+#'
+#'   Variable labels are stored in the "label" attribute of each variable.
+#'   It is not printed on the console, but the RStudio viewer will show it.
+#'
+#'   Value labels are preserved with the [labelled()] class. Labelled vectors
+#'   are an intermediate representation that preserves the original value
+#'   labels, not a regular R factor. Convert labelled categorical variables
+#'   with [as_factor()], or remove value labels with [zap_labels()] if you
+#'   need plain R vectors for analysis. See `vignette("semantics")` for more
+#'   details.
+#'
+#'   The data frame and each variable also carry metadata read from the file;
+#'   access it with [meta()]. See [meta_var_sas()], [meta_var_spss()], and
+#'   [meta_var_stata()] for the format-specific fields.
+#' @name labelled-output
+#' @keywords internal
+NULL

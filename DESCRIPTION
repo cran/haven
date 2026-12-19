@@ -1,6 +1,6 @@
 Package: haven
 Title: Import and Export 'SPSS', 'Stata' and 'SAS' Files
-Version: 2.6.0
+Version: 2.6.1
 Authors@R: c(
     person("Hadley", "Wickham", , "hadley@posit.co", role = c("aut", "cre")),
     person("Evan", "Miller", role = c("aut", "cph"),
@@ -19,7 +19,7 @@ Imports: cli (>= 3.0.0), forcats (>= 0.2.0), hms, lifecycle, methods,
         rlang (>= 1.2.0), S7 (>= 1.0.0), tibble, tidyselect, vctrs (>=
         0.3.0)
 Suggests: covr, fs, knitr, pillar (>= 1.4.0), rmarkdown, testthat (>=
-        3.0.0), utf8
+        3.0.0), utf8, withr
 LinkingTo: cli, cpp11
 VignetteBuilder: knitr
 Config/build/compilation-database: true
@@ -29,11 +29,11 @@ Config/testthat/edition: 3
 Encoding: UTF-8
 SystemRequirements: GNU make, zlib: zlib1g-dev (deb), zlib-devel (rpm)
 NeedsCompilation: yes
-Packaged: 2026-12-01 02:15:49 UTC; hadleywickham
+Packaged: 2026-12-18 17:49:23 UTC; hadleywickham
 Author: Hadley Wickham [aut, cre],
   Evan Miller [aut, cph] (Author of included ReadStat code),
   Danny Smith [aut],
   Posit Software, PBC [cph, fnd]
 Maintainer: Hadley Wickham <hadley@posit.co>
 Repository: CRAN
-Date/Publication: 2026-12-02 16:00:02 UTC
+Date/Publication: 2026-12-19 00:50:02 UTC

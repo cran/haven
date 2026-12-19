@@ -185,12 +185,27 @@ test_that("catalog without encoding uses data file encoding (#836)", {
   expect_equal(names(attr(df$x, "labels")), c("\u00c1ple", "Zebra"))
 })
 
+test_that("meta records the encoding used to read the file (#796)", {
+  path <- test_path("sas/hadley.sas7bdat")
+  expect_equal(meta(read_sas(path))@encoding, "WINDOWS-1252")
+  expect_equal(meta(read_sas(path, encoding = "latin1"))@encoding, "latin1")
+  expect_equal(
+    meta(read_sas(test_path("sas/utf8-catalog.sas7bdat")))@encoding,
+    "UTF-8"
+  )
+
+  # No declared encoding
+  raw <- readBin(path, "raw", file.size(path))
+  raw[71] <- as.raw(0)
+  expect_equal(meta(read_sas(raw))@encoding, "WINDOWS-1252")
+})
+
 # read_xpt ----------------------------------------------------------------
 
 test_that("can read date/times", {
   x <- as.Date("2018-01-01")
   df <- data.frame(date = x, datetime = as.POSIXct(x))
-  path <- tempfile()
+  path <- withr::local_tempfile()
   write_xpt(df, path)
 
   res <- read_xpt(path)
@@ -204,7 +219,7 @@ test_that("date/times with character data throw a warning (#747)", {
     date = structure(c("20424", "20487"), label = "Date", class = "Date")
   ) # would not work with tibble()
 
-  path <- tempfile()
+  path <- withr::local_tempfile()
   write_xpt(df, path)
 
   expect_warning(
@@ -307,6 +322,15 @@ test_that("can roundtrip tagged NAs", {
   expect_equal(roundtrip_var(y, "xpt"), x)
 })
 
+test_that("write_xpt() errors on non-ASCII tagged NAs (#869)", {
+  df <- tibble(x = tagged_na("\u00c9"))
+  path <- withr::local_tempfile(fileext = ".xpt")
+
+  expect_snapshot(error = TRUE, {
+    write_xpt(df, path)
+  })
+})
+
 test_that("can roundtrip trailing empty rows in xpt v8 (#754)", {
   df <- tibble::tibble(a = c("a", "", ""))
   expect_equal(nrow(roundtrip_xpt(df, version = 8)), 3)
@@ -314,12 +338,12 @@ test_that("can roundtrip trailing empty rows in xpt v8 (#754)", {
 
 test_that("invalid files generate informative errors", {
   expect_snapshot(error = TRUE, {
-    write_xpt(mtcars, file.path(tempdir(), " temp.xpt"))
+    write_xpt(mtcars, file.path(withr::local_tempdir(), " temp.xpt"))
   })
 })
 
 test_that("write_xpt validates variable name length", {
-  path <- tempfile(fileext = ".xpt")
+  path <- withr::local_tempfile(fileext = ".xpt")
 
   # Version 5: names at exactly 8 bytes should succeed
   df_ok_v5 <- data.frame(X1234567 = 1, ABCDEFGH = 2)
@@ -371,7 +395,7 @@ test_that("can roundtrip format attribute", {
     e = structure(100.12345, format.sas = "COMMA10.3")
   )
 
-  path <- tempfile()
+  path <- withr::local_tempfile()
 
   write_xpt(df, path)
   out <- read_xpt(path)
@@ -403,7 +427,7 @@ test_that("user-defined formats that start with date format names stay numeric",
     year = structure(19000, format.sas = "YEAR")
   )
 
-  path <- tempfile(fileext = ".sas7bdat")
+  path <- withr::local_tempfile(fileext = ".sas7bdat")
   write_sas(df, path)
   out <- read_sas(path)
 
@@ -413,6 +437,20 @@ test_that("user-defined formats that start with date format names stay numeric",
   expect_s3_class(out$monyy, "Date")
   expect_s3_class(out$qtr, "Date")
   expect_s3_class(out$year, "Date")
+})
+
+test_that("can write/read compressed files", {
+  df <- tibble(x = rep(strrep("a", 200), 1000), y = rep(0, 1000))
+  path_none <- withr::local_tempfile(fileext = ".sas7bdat")
+  write_sas(df, path_none)
+
+  for (compress in c("char", "binary")) {
+    path <- withr::local_tempfile(fileext = ".sas7bdat")
+    write_sas(df, path, compress = compress)
+    # check that compression was actually turned on
+    expect_lt(file.size(path), file.size(path_none))
+    expect_equal(zap_meta(read_sas(path)), df)
+  }
 })
 
 test_that("write_xpt() roundtrips metadata", {
@@ -467,7 +505,7 @@ test_that("user width warns appropriately when data is wider than value", {
   attr(df$a, "width") <- 1
   attr(df$b, "width") <- 1
 
-  path <- tempfile()
+  path <- withr::local_tempfile()
   expect_snapshot(write_xpt(df, path))
 })
 
@@ -491,12 +529,15 @@ test_that("read_sas captures metadata", {
 
   expect_equal(meta(out)@table_name, "HADLEY")
   expect_null(meta(out)@xpt_version)
-  expect_equal(meta(out$workshop), meta_var_sas(format = "WORKSHOP", width = 8))
+  expect_equal(
+    meta(out$workshop),
+    meta_var_sas(format = "WORKSHOP.", width = 8)
+  )
   expect_null(attr(out$workshop, "format.sas"))
 })
 
 test_that("read_xpt captures table name and version", {
-  path <- tempfile(fileext = ".xpt")
+  path <- withr::local_tempfile(fileext = ".xpt")
 
   write_xpt(tibble(x = 1, y = "abc"), path, version = 5, name = "FOO")
   out <- read_xpt(path)
@@ -512,7 +553,7 @@ test_that("read_xpt attaches file timestamps", {
   df <- tibble(x = 1:3)
   before <- Sys.time()
 
-  path <- tempfile(fileext = ".xpt")
+  path <- withr::local_tempfile(fileext = ".xpt")
   write_xpt(df, path)
   out <- read_xpt(path)
 
@@ -529,6 +570,14 @@ test_that("read_sas checks its inputs", {
   expect_snapshot(error = TRUE, {
     read_sas(path, encoding = 1)
     read_sas(path, skip = -1)
+  })
+})
+
+test_that("write_sas checks its inputs", {
+  path <- withr::local_tempfile(fileext = ".sas7bdat")
+  expect_snapshot(error = TRUE, {
+    write_sas(mtcars, path, compress = "zip")
+    write_sas(1, path)
   })
 })
 

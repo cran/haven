@@ -11,10 +11,18 @@
       Error in `read_sas()`:
       ! `n_max` must be a number or `NA`, not the string "foo".
 
+# write_xpt() errors on non-ASCII tagged NAs (#869)
+
+    Code
+      write_xpt(df, path)
+    Condition
+      Error:
+      ! Failed to insert value [1, 1]: A provided tag value was outside the range of allowed values in the specified file format.
+
 # invalid files generate informative errors
 
     Code
-      write_xpt(mtcars, file.path(tempdir(), " temp.xpt"))
+      write_xpt(mtcars, file.path(withr::local_tempdir(), " temp.xpt"))
     Condition
       Error:
       ! Failed to create file: A provided name contains an illegal character.
@@ -66,6 +74,19 @@
     Condition
       Error in `read_sas()`:
       ! `skip` must be a whole number larger than or equal to 0, not the number -1.
+
+# write_sas checks its inputs
+
+    Code
+      write_sas(mtcars, path, compress = "zip")
+    Condition
+      Error in `write_sas()`:
+      ! `compress` must be one of "none", "char", or "binary", not "zip".
+    Code
+      write_sas(1, path)
+    Condition
+      Error in `write_sas()`:
+      ! `data` must be a data frame, not the number 1.
 
 # write_xpt checks its inputs
 
